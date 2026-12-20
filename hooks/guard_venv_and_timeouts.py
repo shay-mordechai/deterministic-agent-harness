@@ -237,9 +237,13 @@ def check_segment(segment: str) -> str | None:
         )
 
     # 9. Require detached mode (-d) for docker/podman compose up
-    if exe in ("docker", "podman", "docker-compose", "podman-compose"):
-        if "up" in args and not any(a in ("-d", "--detach") for a in args) and not has_timeout:
-            return (
+    if (
+        exe in ("docker", "podman", "docker-compose", "podman-compose")
+        and "up" in args
+        and not any(a in ("-d", "--detach") for a in args)
+        and not has_timeout
+    ):
+        return (
                 "BLOCKED (timeout guard): 'compose up' without '-d' blocks the terminal. "
                 "Add '-d' or wrap with 'timeout'."
             )

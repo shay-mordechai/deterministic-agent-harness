@@ -85,9 +85,8 @@ def main() -> None:
         if SAFE_TEMPLATE_RE.search(target):
             continue
         for pattern, label in BLOCKED_PATTERNS:
-            if re.search(pattern, target, re.IGNORECASE):
-                if label not in hits:
-                    hits.append(label)
+            if re.search(pattern, target, re.IGNORECASE) and label not in hits:
+                hits.append(label)
 
     if hits:
         log_block(tool_name, hits)
