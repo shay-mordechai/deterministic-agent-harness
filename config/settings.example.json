@@ -1,0 +1,55 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|read_file|copilot_readFile|Edit|Write|MultiEdit|NotebookEdit|edit_files|editFiles|copilot_editFiles|create_file|createFile|copilot_createFile|apply_patch|copilot_applyPatch|Bash|run_in_terminal|execute_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/guard_secrets.py"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|edit_files|editFiles|copilot_editFiles|create_file|createFile|copilot_createFile|apply_patch|copilot_applyPatch|Bash|run_in_terminal|execute_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/protect_tests.py"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|edit_files|editFiles|copilot_editFiles|create_file|createFile|copilot_createFile|apply_patch|copilot_applyPatch|Bash|run_in_terminal|execute_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/guard_ci_and_commands.py"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|edit_files|editFiles|copilot_editFiles|create_file|createFile|copilot_createFile|apply_patch|copilot_applyPatch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/post_edit_py_guard.sh",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|run_in_terminal|execute_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/guard_loop_and_retries.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
