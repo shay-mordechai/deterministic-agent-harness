@@ -358,7 +358,7 @@ def run_git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def epoch_to_iso_date(epoch: int) -> str | None:
     if epoch <= 0:
         return None
-    return dt.datetime.fromtimestamp(epoch, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    return dt.datetime.fromtimestamp(epoch, tz=dt.UTC).strftime("%Y-%m-%d")
 
 
 def is_test_path(rel_path: str, test_dirs: tuple[str, ...]) -> bool:
@@ -646,8 +646,7 @@ def analyze_cochange_and_drift(
 def glob_to_regex(pattern: str) -> re.Pattern[str]:
     """Convert a GitHub Actions path glob (including ** and *) into a regex."""
     pat = pattern.strip().lstrip("./")
-    if pat.startswith("!"):
-        pat = pat[1:]
+    pat = pat.removeprefix("!")
     out: list[str] = ["^"]
     i = 0
     n = len(pat)
@@ -779,7 +778,7 @@ def get_changed_files(repo: Path, base_ref: str | None) -> list[str]:
         staged = run_git(repo, "diff", "--cached", "--name-only").stdout
         unstaged = run_git(repo, "diff", "--name-only").stdout
         untracked = run_git(repo, "ls-files", "--others", "--exclude-standard").stdout
-        out = "\n".join([staged, unstaged, untracked])
+        out = f"{staged}\n{unstaged}\n{untracked}"
     return sorted(
         {ln.strip().replace("\\", "/") for ln in out.splitlines() if ln.strip()}
     )
@@ -832,7 +831,7 @@ def extract_python_signatures(source: str) -> dict[str, FuncSig]:
 
 def module_candidates_for_py(rel_path: str) -> set[str]:
     """Convert a Python file path into plausible dotted module names."""
-    no_ext = rel_path[:-3] if rel_path.endswith(".py") else rel_path
+    no_ext = rel_path.removesuffix(".py")
     parts = [p for p in no_ext.replace("\\", "/").split("/") if p]
     if parts and parts[-1] == "__init__":
         parts = parts[:-1]
@@ -1359,7 +1358,7 @@ def build_report(
             "changed_files_count": len(changed_files),
             "test_dirs_scanned": [d for d in test_dirs if (repo / d).exists()],
             "test_files_loaded": num_test_files,
-            "generated_at_utc": dt.datetime.now(tz=dt.timezone.utc).strftime(
+            "generated_at_utc": dt.datetime.now(tz=dt.UTC).strftime(
                 "%Y-%m-%dT%H:%M:%SZ"
             ),
         },

@@ -43,19 +43,17 @@ class TestAuditFixGaps(unittest.TestCase):
             wf_dir = repo / ".github" / "workflows"
             wf_dir.mkdir(parents=True)
             (wf_dir / "verify.yml").write_text(
-                "\n".join(
-                    [
-                        "name: Verify",
-                        "on:",
-                        "  pull_request:",
-                        "    paths:",
-                        "      - 'src/**'",
-                        "      - 'tests/**'",
-                        "    paths-ignore:",
-                        "      - 'docs/**'",
-                        "  push:",
-                        "    paths: ['src/**/*.py', 'tests/**/*.py']",
-                    ]
+                (
+                    "name: Verify\n"
+                    "on:\n"
+                    "  pull_request:\n"
+                    "    paths:\n"
+                    "      - 'src/**'\n"
+                    "      - 'tests/**'\n"
+                    "    paths-ignore:\n"
+                    "      - 'docs/**'\n"
+                    "  push:\n"
+                    "    paths: ['src/**/*.py', 'tests/**/*.py']"
                 ),
                 encoding="utf-8",
             )
@@ -68,14 +66,12 @@ class TestAuditFixGaps(unittest.TestCase):
             self.assertFalse(afg.workflow_triggers_for(filters[0], "docs/guide.md"))
 
     def test_extract_diff_tokens_ops_and_noise_filter(self) -> None:
-        diff = "\n".join(
-            [
-                "+NEW_FEATURE_FLAG = True",
-                "+HTTP_403_FORBIDDEN",
-                "-old_helper_name()",
-                "+renamed_var = 1",
-                "-renamed_var = 2",
-            ]
+        diff = (
+            "+NEW_FEATURE_FLAG = True\n"
+            "+HTTP_403_FORBIDDEN\n"
+            "-old_helper_name()\n"
+            "+renamed_var = 1\n"
+            "-renamed_var = 2"
         )
         counts, ops, removed = afg.extract_diff_tokens(diff)
         self.assertNotIn("HTTP_403_FORBIDDEN", counts)
@@ -134,19 +130,17 @@ class TestAuditFixGaps(unittest.TestCase):
                 if args[0] == "rev-parse":
                     return subprocess.CompletedProcess(args, 0, "true\n", "")
                 if args[0] == "log" and "@@@%ct%x1f%H%x1f%s" in cmd:
-                    log_data = "\n".join(
-                        [
-                            "@@@1700000400\x1fh4\x1ffix(proxy): drop failure_policy",
-                            "infra/proxy.yaml",
-                            "@@@1700000300\x1fh3\x1ffix(proxy): tweak timeout",
-                            "infra/proxy.yaml",
-                            "@@@1700000200\x1fh2\x1ffix(proxy): initial rule",
-                            "infra/proxy.yaml",
-                            "tests/security/test_proxy.py",
-                            "@@@1700000100\x1fh1\x1ffeat(proxy): add proxy config",
-                            "infra/proxy.yaml",
-                            "tests/security/test_proxy.py",
-                        ]
+                    log_data = (
+                        "@@@1700000400\x1fh4\x1ffix(proxy): drop failure_policy\n"
+                        "infra/proxy.yaml\n"
+                        "@@@1700000300\x1fh3\x1ffix(proxy): tweak timeout\n"
+                        "infra/proxy.yaml\n"
+                        "@@@1700000200\x1fh2\x1ffix(proxy): initial rule\n"
+                        "infra/proxy.yaml\n"
+                        "tests/security/test_proxy.py\n"
+                        "@@@1700000100\x1fh1\x1ffeat(proxy): add proxy config\n"
+                        "infra/proxy.yaml\n"
+                        "tests/security/test_proxy.py"
                     )
                     return subprocess.CompletedProcess(args, 0, log_data, "")
                 if args[0] == "log" and "-p" in args:
