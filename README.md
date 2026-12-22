@@ -171,3 +171,8 @@ No license file is included yet. Add one before publishing or reusing this code.
 ## Scripts
 
 - `scripts/audit_fix_gaps.sh` — Scans recent fix/revert commits and checks test coverage for regression patterns.
+
+## Regression & Drift Audit
+
+- `scripts/audit_fix_gaps.py` — Clusters `fix`/`hotfix`/`revert` commits into failure families, detects co-change temporal test drift, flags GitHub Actions `paths:` blindspots & Python AST drift, and suggests targeted tests (`v2.0` JSON schema, `--baseline`; see [`docs/AUDIT_FIX_GAPS.md`](docs/AUDIT_FIX_GAPS.md)).
+- `tests/test_audit_fix_gaps.py` — Stdlib `unittest` suite (pytest-compatible) covering glob matching, workflow filters, drift scoring, AST drift, and baselines.
