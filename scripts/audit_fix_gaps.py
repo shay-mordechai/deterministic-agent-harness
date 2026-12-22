@@ -178,6 +178,33 @@ STOP_TOKENS_LOWER = {
     "depends",
     "useeffect",
     "valueerror",
+    "begin",
+    "match",
+    "abcdefghijklmnopqrstuvwxyz",
+    "ascii",
+    "round_half_up",
+    "__future__",
+    "actions",
+    "ancestors",
+    "append",
+    "assuming",
+    "backend",
+    "checkout",
+    "components",
+    "connect",
+    "current",
+    "enforce",
+    "filename",
+    "filter",
+    "inline",
+    "leaving",
+    "partial",
+    "pattern",
+    "script",
+    "security",
+    "status_code",
+    "trailing",
+    "without",
 }
 
 SKIP_DIRS = {
@@ -310,7 +337,11 @@ def extract_diff_tokens(diff_text: str) -> tuple[Counter[str], set[str]]:
         body = line[1:]
         tokens = set(ENV_CONST_RE.findall(body)) | set(IDENT_RE.findall(body))
         for tok in tokens:
-            if tok.lower() in STOP_TOKENS_LOWER or tok.startswith("HTTP_"):
+            if (
+                tok.lower() in STOP_TOKENS_LOWER
+                or tok.startswith("HTTP_")
+                or tok == "__future__"
+            ):
                 continue
             counts[tok] += 1
             if line.startswith("+"):
