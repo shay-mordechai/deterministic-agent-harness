@@ -167,3 +167,7 @@ or manifest.
 ## License
 
 No license file is included yet. Add one before publishing or reusing this code.
+
+## Scripts
+
+- `scripts/audit_fix_gaps.sh` — Scans recent fix/revert commits and checks test coverage for regression patterns.
