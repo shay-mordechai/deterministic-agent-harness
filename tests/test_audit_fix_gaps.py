@@ -197,10 +197,10 @@ class TestAuditFixGaps(unittest.TestCase):
                     include_working_diff=False,
                 )
 
-            self.assertEqual(rep["schema_version"], "2.0")
+            self.assertEqual(rep["schema_version"], "2.1")
             self.assertEqual(len(rep["drift_alerts"]), 1)
             self.assertEqual(rep["drift_alerts"][0]["fixes_since_test"], 2)
-            self.assertEqual(rep["drift_alerts"][0]["drift_score"], 2.0)
+            self.assertEqual(rep["drift_alerts"][0]["drift_score"], 1.0)
             self.assertEqual(len(rep["workflow_blindspots"]), 1)
             kinds = {d["kind"] for d in rep["ast_drifts"]}
             self.assertEqual(kinds, {"REMOVED_IMPORT", "SIGNATURE_CHANGE"})
@@ -217,6 +217,84 @@ class TestAuditFixGaps(unittest.TestCase):
             bd = afg.compute_baseline_diff(rep, baseline_file)
             self.assertEqual(bd["resolved_gaps"], ["proxy:OLD_MISSING"])
             self.assertEqual(bd["stale_reduction_pct"], 0.0)
+
+    def test_negative_guard_filtering(self) -> None:
+        cases = [
+            (
+                'assert "LEGACY_PASS" not in script_text',
+                "LEGACY_PASS",
+                "negative_guard",
+            ),
+            ('self.assertNotIn("OLD_API_KEY", out)', "OLD_API_KEY", "negative_guard"),
+            (
+                'expect(env).not.toContain("PLACEHOLDER_KEY")',
+                "PLACEHOLDER_KEY",
+                "negative_guard",
+            ),
+            (
+                'assert cfg["failure_policy"] == "FAIL_CLOSED"',
+                "failure_policy",
+                "assertion",
+            ),
+            (
+                'assert "OLD_KEY" not in cfg2\nassert cfg["OLD_KEY"] == "active"',
+                "OLD_KEY",
+                "assertion",
+            ),
+        ]
+        for content, tok, expected in cases:
+            pat = re.compile(rf"\b{re.escape(tok)}\b")
+            got, _ = afg.classify_reference_context(content, pat)
+            self.assertEqual(got, expected, msg=f"Failed for {tok!r} in {content!r}")
+
+    def test_heavily_asserted_test_does_not_zero_drift_score(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "src").mkdir()
+            (repo / "tests").mkdir()
+            (repo / "src" / "pipe.py").write_text("x = 1\n", encoding="utf-8")
+            (repo / "tests" / "test_pipe.py").write_text(
+                "def test_ok():\n    assert True\n", encoding="utf-8"
+            )
+
+            day = 86400
+            t0 = 1700000000
+            log_data = (
+                f"@@@{t0 + 5 * day}\x1fh4\x1ffix(pipe): fix 2\n"
+                "src/pipe.py\n"
+                f"@@@{t0 + 3 * day}\x1fh3\x1ffix(pipe): fix 1\n"
+                "src/pipe.py\n"
+                f"@@@{t0}\x1fh2\x1ffeat(pipe): update both\n"
+                "src/pipe.py\n"
+                "tests/test_pipe.py\n"
+                f"@@@{t0 - day}\x1fh1\x1ffeat(pipe): init\n"
+                "src/pipe.py\n"
+                "tests/test_pipe.py"
+            )
+
+            def fake_git(_r: Path, *args: str) -> subprocess.CompletedProcess[str]:
+                cmd = " ".join(args)
+                if args[0] == "log" and "@@@%ct%x1f%H%x1f%s" in cmd:
+                    return subprocess.CompletedProcess(args, 0, log_data, "")
+                if args[0] == "log" and "-p" in args:
+                    return subprocess.CompletedProcess(
+                        args, 0, "+assert True\n" * 66, ""
+                    )
+                return subprocess.CompletedProcess(args, 0, "", "")
+
+            with mock.patch.object(afg, "run_git", side_effect=fake_git):
+                alerts, _ = afg.analyze_cochange_and_drift(
+                    repo=repo,
+                    test_dirs=afg.DEFAULT_TEST_DIRS,
+                    drift_limit=200,
+                    min_coupling=0.35,
+                    min_fixes_after=2,
+                )
+
+            self.assertEqual(len(alerts), 1)
+            self.assertEqual(alerts[0]["window_assertion_delta"], 66)
+            self.assertEqual(alerts[0]["stale_days"], 5)
+            self.assertEqual(alerts[0]["drift_score"], 1.0)
 
 
 if __name__ == "__main__":

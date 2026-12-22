@@ -1,6 +1,6 @@
 # Regression Gap, Co-Change Drift & CI Blindspot Audit (`scripts/audit_fix_gaps.py`)
 
-`scripts/audit_fix_gaps.py` (schema `v2.0`) is a deterministic, stdlib-only Python utility that turns Git history, Python ASTs, and GitHub Actions `paths:` filters into pre-push CI failure prevention. It runs with zero LLM calls and no third-party dependencies.
+`scripts/audit_fix_gaps.py` (schema `v2.1`) is a deterministic, stdlib-only Python utility that turns Git history, Python ASTs, and GitHub Actions `paths:` filters into pre-push CI failure prevention. It runs with zero LLM calls and no third-party dependencies.
 
 ## Four Deterministic Layers
 
@@ -17,7 +17,7 @@
    - Computes net assertion/expect line delta (`window_assertion_delta`) for each flagged test over the window to separate actively maintained tests from stagnant ones:
 
      ```text
-     drift_score = fixes_since_test * (1 - min(1, max(0, window_assertion_delta) / max(1, total_fixes_in_window)))
+     drift_score = round(fixes_since_test * coupling_ratio, 2)
      ```
 
 3. **Workflow `paths:` Blindspots & Targeted Test Impact (TIA)**
@@ -85,7 +85,7 @@ jobs:
             --print-pytest-cmd
 ```
 
-## JSON Schema (`schema_version: "2.0"`)
+## JSON Schema (`schema_version: "2.1"`)
 
 Top-level keys emitted with `--json`:
 
@@ -99,7 +99,7 @@ Top-level keys emitted with `--json`:
 - `impacted_tests[]`: deduplicated TIA list with `reasons[]` and `triggered_by[]`
 - `baseline_diff`: included only when `--baseline` is provided (`resolved_gaps`, `new_gaps`, `resolved_stale`, `new_stale`, `stale_reduction_pct`, `resolved_drift_alerts`, `new_drift_alerts`)
 
-## Sanitized Sample Output (`v2.0`)
+## Sanitized Sample Output (`v2.1`)
 
 ```text
 Scanned last 40 non-merge commits in /path/to/repo | test files: 93 (tests, frontend/__tests__, frontend/e2e)
@@ -121,6 +121,24 @@ Summary: families=1 fixes=1 no_test=1 gaps=1/2 stale=1 (assertion=1) drift_alert
 
 Suggested command: pytest tests/security/test_proxy.py tests/test_auth.py
 ```
+
+## Real-World Triage Example (Sanitized Multi-Stack Run)
+
+The table below summarizes a sanitized real-world triage run on a production Python/FastAPI + Next.js repository (`93` test files across `tests`, `frontend/__tests__`, and `frontend/e2e`). All repository names, commit SHAs, file paths, vendors, pricing constants, and credentials have been anonymized.
+
+| Triage Class | Sanitized Example | Meaning & Action |
+| :--- | :--- | :--- |
+| **True Drift (P0)** | `messaging_webhook.py`, `leads_router.py`, `campaign_worker.py`, `followup_tasks.py`, `social_adapter.py` vs. `tests/test_messaging_pipeline.py` (`assert_delta=+66`, test untouched for 5 days while 5 core files received security fixes) | Core messaging/webhook pipeline received fixes without updating the pipeline test. Highest-priority gap to close before onboarding managed accounts. |
+| **True Stale (Check)** | `tests/security/test_pdf_path_traversal.py` (`absolute_output_dir`, `output_path`, test 15 days older than fix) | Review whether assertions still check renamed variables or superseded paths. |
+| **True `NO_TEST` (P1)** | Billing webhook fix (`PLAN_PRICE_MINOR`, `SUPPORTED_CURRENCY`, `CHECKOUT_TOKEN_PREFIX`), guardrail fix (entity-safe `MAX_INPUT_CHARS`), auth UI bridge component | Billing and guardrail changes shipped without dedicated regression tests. |
+| **Negative Guards (Not Stale)** | `[STALE?]` hits on `EXAMPLE_LEGACY_PASS`, `PLACEHOLDER_API_KEY_1/2`, `failure_policy` | Negative regression assertions (`assert "old_secret" not in ...`) proving removed values stay gone. Never delete these — isolated under `[NEG_GUARD]` in `v2.1`. |
+| **Noise Tokens** | `DECLARE`, `NULLIF`, `ELSIF`, `LANGUAGE`, `postcss`, `tsconfig`, `RUFF_BIN`, `FE_DIR` | SQL/tooling/shell tokens added to `STOP_TOKENS_LOWER` in `v2.1`. |
+
+### Changes Folded Into `v2.1`
+
+- **Fixed `drift_score=0.0` bug:** In `v2.0`, damping by full-window `window_assertion_delta / total_fixes_in_window` zeroed out heavily asserted tests (`assert_delta=+66`) even when **zero** assertions were added after subsequent fixes. `v2.1` uses `round(fixes_since_test * coupling_ratio, 2)` and records `stale_days`, keeping `window_assertion_delta` as context.
+- **Separated `[NEG_GUARD]` from `[STALE?]`:** Negated assertions (`not in`, `assertNotIn`, `assertIsNone`, `assertFalse`, `.not.toContain`, `.not.toBe`, `not hasattr`) are tracked in `families[].negative_guards` and `summary.negative_guards_count`, and do not trigger `--fail-on-stale`.
+- **Expanded `STOP_TOKENS_LOWER`:** Added `declare`, `elsif`, `fe_dir`, `language`, `nullif`, `postcss`, `ruff_bin`, and `tsconfig`.
 
 ## Boundaries & Honest Limitations
 

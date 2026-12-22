@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "2.0"
+SCHEMA_VERSION = "2.1"
 
 FIX_RE = re.compile(r"^(?:fix|hotfix|revert)(?:\(([^)]+)\))?!?:(?:\s|$)", re.IGNORECASE)
 ENV_CONST_RE = re.compile(r"\b[A-Z][A-Z0-9_]{4,}\b")
@@ -233,6 +233,14 @@ STOP_TOKENS_LOWER = {
     "yaml",
     "yield",
     "__future__",
+    "declare",
+    "elsif",
+    "fe_dir",
+    "language",
+    "nullif",
+    "postcss",
+    "ruff_bin",
+    "tsconfig",
 }
 
 SKIP_DIRS = {
@@ -487,23 +495,49 @@ def collect_current_source_corpus(repo: Path, test_dirs: tuple[str, ...]) -> str
     return "\n".join(chunks)
 
 
+NEGATED_ASSERT_PAT = re.compile(
+    r"\bnot\s+in\b"
+    r"|\bassertNotIn\b"
+    r"|\bassertIsNone\b"
+    r"|\bassertFalse\b"
+    r"|\.not\.(?:toContain|toBe|toEqual|toMatch|toHaveProperty)\b"
+    r"|\bnot\s+hasattr\b"
+)
+
+
 def classify_reference_context(
     content: str, pat: re.Pattern[str]
 ) -> tuple[str, int | None]:
-    """Return ('assertion'|'reference', first_line_no) inspecting a +/-2 line window."""
+    """Return ('assertion'|'negative_guard'|'reference', line_no) for matches.
+
+    Checks the matching line for negated regression assertions (for example,
+    `assert "old_secret" not in text`) before scanning +/-2 lines for active
+    assertions, mocks, or imports.
+    """
     lines = content.splitlines()
     first_line: int | None = None
+    best_kind = "reference"
+    best_line: int | None = None
+
     for idx, line in enumerate(lines):
         if not pat.search(line):
             continue
         if first_line is None:
             first_line = idx + 1
+        if NEGATED_ASSERT_PAT.search(line):
+            if best_kind == "reference":
+                best_kind = "negative_guard"
+                best_line = idx + 1
+            continue
         start = max(0, idx - 2)
         end = min(len(lines), idx + 3)
         window = "\n".join(lines[start:end])
         if ASSERT_CONTEXT_PAT.search(window):
             return "assertion", idx + 1
-    return "reference", first_line
+        if best_kind == "reference":
+            best_line = idx + 1
+
+    return best_kind, best_line if best_line is not None else first_line
 
 
 def git_last_touch_map(repo: Path, paths: set[str]) -> dict[str, int]:
@@ -618,9 +652,10 @@ def analyze_cochange_and_drift(
                     repo, tf, drift_limit
                 )
             window_assert_delta = assert_delta_cache[tf]
-            # Positive assertion growth in the window dampens the score; <=0 keeps full weight.
-            damping = min(1.0, max(0, window_assert_delta) / max(1, total_fixes_on_sf))
-            drift_score = round(fixes_after * (1.0 - damping), 2)
+            # Coupling-weighted score avoids zeroing out heavily asserted stale tests.
+            src_ts = last_touch.get(sf, 0)
+            stale_days = max(0, (src_ts - test_ts) // 86400)
+            drift_score = round(fixes_after * ratio, 2)
             alerts.append(
                 {
                     "source_file": sf,
@@ -631,14 +666,20 @@ def analyze_cochange_and_drift(
                     "fixes_since_test": fixes_after,
                     "total_fixes_in_window": total_fixes_on_sf,
                     "window_assertion_delta": window_assert_delta,
+                    "stale_days": stale_days,
                     "drift_score": drift_score,
                     "test_last_date": epoch_to_iso_date(test_ts),
-                    "source_last_date": epoch_to_iso_date(last_touch.get(sf, 0)),
+                    "source_last_date": epoch_to_iso_date(src_ts),
                 }
             )
 
     alerts.sort(
-        key=lambda a: (-a["drift_score"], -a["fixes_since_test"], -a["coupling_ratio"])
+        key=lambda a: (
+            -a["drift_score"],
+            -a["fixes_since_test"],
+            -a["stale_days"],
+            -a["coupling_ratio"],
+        )
     )
     return alerts, coupling_map
 
@@ -1225,6 +1266,7 @@ def build_report(
     gap_tokens_count = 0
     stale_count = 0
     stale_assertion_count = 0
+    negative_guards_count = 0
 
     for family, bucket in sorted(
         families.items(), key=lambda kv: (-len(kv[1].commits), kv[0])
@@ -1259,6 +1301,7 @@ def build_report(
         gap_tokens_count += sum(1 for item in token_checks if item["status"] == "GAP")
 
         stale_refs: list[dict[str, Any]] = []
+        negative_guards: list[dict[str, Any]] = []
         for tok in sorted(bucket.removed):
             if len(tok) < 8:
                 continue
@@ -1273,10 +1316,28 @@ def build_report(
                 matches_detail.append({"file": rel, "context": ctx, "line": line_no})
             if not matches_detail:
                 continue
-            matches_detail.sort(key=lambda m: (m["context"] != "assertion", m["file"]))
-            best_ctx = matches_detail[0]["context"]
-            stale_files = [m["file"] for m in matches_detail[:5]]
+
+            active_matches = [
+                m for m in matches_detail if m["context"] != "negative_guard"
+            ]
             target_files = sorted(bucket.removed_files.get(tok, set()))[:3]
+
+            if not active_matches:
+                guard_files = [m["file"] for m in matches_detail[:5]]
+                negative_guards.append(
+                    {
+                        "token": tok,
+                        "context": "negative_guard",
+                        "files": guard_files,
+                        "matches": matches_detail[:5],
+                        "target_files": target_files,
+                    }
+                )
+                continue
+
+            active_matches.sort(key=lambda m: (m["context"] != "assertion", m["file"]))
+            best_ctx = active_matches[0]["context"]
+            stale_files = [m["file"] for m in active_matches[:5]]
             touch_map = git_last_touch_map(
                 repo, set(stale_files[:1]) | set(target_files[:1])
             )
@@ -1285,7 +1346,7 @@ def build_report(
                     "token": tok,
                     "context": best_ctx,
                     "files": stale_files,
-                    "matches": matches_detail[:5],
+                    "matches": active_matches[:5],
                     "target_files": target_files,
                     "target_last_date": epoch_to_iso_date(
                         touch_map.get(target_files[0], 0) if target_files else 0
@@ -1301,6 +1362,7 @@ def build_report(
         stale_assertion_count += sum(
             1 for s in stale_refs if s["context"] == "assertion"
         )
+        negative_guards_count += len(negative_guards)
 
         report_families.append(
             {
@@ -1311,6 +1373,7 @@ def build_report(
                 "untested_commits": bucket.untested_commits,
                 "tokens": token_checks,
                 "stale_references": stale_refs,
+                "negative_guards": negative_guards,
             }
         )
 
@@ -1380,6 +1443,7 @@ def build_report(
             ),
             "stale_count": stale_count,
             "stale_assertion_count": stale_assertion_count,
+            "negative_guards_count": negative_guards_count,
             "drift_alerts_count": len(drift_alerts),
             "ast_drifts_count": len(ast_drifts),
             "blindspots_count": len(workflow_blindspots),
@@ -1407,7 +1471,7 @@ def render_text(report: dict[str, Any], print_pytest_cmd: bool) -> None:
         f"Summary: families={summary['families_count']} fixes={summary['fix_commits_count']} "
         f"no_test={summary['no_test_commits_count']} "
         f"gaps={summary['gap_tokens_count']}/{summary['total_tokens_count']} "
-        f"stale={summary['stale_count']} (assertion={summary['stale_assertion_count']}) "
+        f"stale={summary['stale_count']} (assertion={summary['stale_assertion_count']}) neg_guards={summary['negative_guards_count']} "
         f"drift_alerts={summary['drift_alerts_count']} "
         f"blindspots={summary['blindspots_count']} ast_drifts={summary['ast_drifts_count']}"
     )
@@ -1435,7 +1499,7 @@ def render_text(report: dict[str, Any], print_pytest_cmd: bool) -> None:
                 f"  [DRIFT score={da['drift_score']}] {da['source_file']} <-> {da['test_file']} | "
                 f"coupling={da['coupling_ratio']:.0%} ({da['cochanges']}/{da['source_commits']}) | "
                 f"fixes_since_test={da['fixes_since_test']} "
-                f"(test={da['test_last_date']}, src={da['source_last_date']}, "
+                f"(test={da['test_last_date']}, src={da['source_last_date']}, stale_days={da.get('stale_days', 0)}d, "
                 f"assert_delta={da['window_assertion_delta']:+d})"
             )
 
@@ -1490,6 +1554,13 @@ def render_text(report: dict[str, Any], print_pytest_cmd: bool) -> None:
                 print(
                     f"    ! [{ctx_tag}] {stale['token']} -> {', '.join(stale['files'])}{dates}"
                 )
+
+        if fam.get("negative_guards"):
+            print(
+                "  [NEG_GUARD] Verified negative assertions (removed values kept absent):"
+            )
+            for ng in fam["negative_guards"][:5]:
+                print(f"    ok [NEG_GUARD] {ng['token']} -> {', '.join(ng['files'])}")
 
     if "baseline_diff" in report:
         bd = report["baseline_diff"]
